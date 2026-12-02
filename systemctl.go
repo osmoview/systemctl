@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 )
@@ -31,9 +33,27 @@ type Unit struct {
 	Description string `json:"description"`
 }
 
+func (u Unit) Match(s string) bool {
+	return strings.Contains(strings.ToLower(u.Unit), s) ||
+		strings.Contains(strings.ToLower(u.Description), s) ||
+		strings.EqualFold(u.Load, s) ||
+		strings.EqualFold(u.Active, s) ||
+		strings.EqualFold(u.Sub, s)
+}
+
 type Systemctl struct {
 	Dir    string `json:"dir" yaml:"dir"`
 	AsUser bool   `json:"asuser" yaml:"asuser"`
+}
+
+// NewAuto returns NewDefault for root or NewAsUser for non root users
+func NewAuto() *Systemctl {
+	u, err := user.Current()
+	if err == nil && u.Uid != "0" {
+		return NewAsUser()
+	}
+
+	return NewDefault()
 }
 
 // NewDefault returns default systemctl instance accessible from the root
@@ -74,14 +94,69 @@ func resolveUserDir() string {
 }
 
 // Units returns list of units
-func (s *Systemctl) Units(pattern ...string) (list []Unit, err error) {
-	if len(pattern) == 0 {
-		err = s.execSystemctlJSON(&list, "list-units", "--type=service", "--all")
-	} else {
-		err = s.execSystemctlJSON(&list, "list-units", "--type=service", "--all", pattern[0])
+func (s *Systemctl) Units(search string) (list []Unit, err error) {
+	out, err := s.execSystemctlPlain("list-units", "--type=service", "--all")
+	if err != nil {
+		return list, err
 	}
 
-	return
+	search = strings.ToLower(search)
+
+	scan := bufio.NewScanner(bytes.NewReader(out))
+	for scan.Scan() {
+		line := scan.Text()
+
+		if search != "" && !strings.Contains(strings.ToLower(line), search) {
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			log.Println("[WARN] invalid line", fields, len(fields))
+			continue
+		}
+
+		unit := Unit{
+			Unit:        fields[0],
+			Load:        fields[1],
+			Active:      fields[2],
+			Sub:         fields[3],
+			Description: strings.Join(fields[4:], " "),
+		}
+
+		if !unit.Match(search) {
+			continue
+		}
+
+		list = append(list, unit)
+	}
+
+	return list, scan.Err()
+}
+
+func (s *Systemctl) Unit(name string) (unit Unit, err error) {
+	out, err := s.execSystemctlPlain("list-units", "--type=service", "--all", name)
+	if err != nil {
+		return unit, err
+	}
+
+	line := strings.TrimSpace(string(out))
+	if line == "" {
+		return unit, errors.New("unit not found")
+	}
+
+	fields := strings.Fields(line)
+	if len(fields) < 4 {
+		return unit, fmt.Errorf("invalid response: \"%s\"", out)
+	}
+
+	return Unit{
+		Unit:        fields[0],
+		Load:        fields[1],
+		Active:      fields[2],
+		Sub:         fields[3],
+		Description: strings.Join(fields[4:], " "),
+	}, nil
 }
 
 // Start service
@@ -117,13 +192,13 @@ func (s *Systemctl) Status(name string) (string, error) {
 		case 2:
 			return out, ErrUnitUnused
 		case 3:
-			return out, ErrUnitIsNotActive
+			return out, nil
 		case 4:
 			return out, ErrNoSuchUnit
 		}
 	}
 
-	return out, err
+	return out, nil
 }
 
 func (s *Systemctl) Show(name string) (props map[string]string, err error) {
@@ -200,11 +275,30 @@ func (s *Systemctl) execSystemctlJSON(v interface{}, args ...string) error {
 	return json.Unmarshal(out, &v)
 }
 
-func (s *Systemctl) execSystemctl(args ...string) (string, error) {
+func (s *Systemctl) execSystemctlPlain(args ...string) ([]byte, error) {
+	args = append(args, "--plain", "--no-legend")
 	if s.AsUser {
 		args = append(args, "--user")
 	}
 
 	out, err := exec.Command(systemctlExec, args...).CombinedOutput()
-	return string(out), err
+	if err != nil {
+		return out, fmt.Errorf("%s, %v", out, err)
+	}
+
+	return out, nil
+}
+
+func (s *Systemctl) execSystemctl(args ...string) (string, error) {
+	args = append(args, "--no-ask-password")
+	if s.AsUser {
+		args = append(args, "--user")
+	}
+
+	out, err := exec.Command(systemctlExec, args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s, %v", out, err)
+	}
+
+	return string(out), nil
 }

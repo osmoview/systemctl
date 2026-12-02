@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
+	"os/user"
 
 	"github.com/acarl005/stripansi"
 )
@@ -17,6 +19,15 @@ const maxJournalLineSize = 4 * 1024 * 1024
 
 type Journalctl struct {
 	AsUser bool
+}
+
+func NewAutoJournal() Journalctl {
+	u, err := user.Current()
+	if err == nil && u.Uid != "0" {
+		return NewUserJournal()
+	}
+
+	return NewDefaultJournal()
 }
 
 // NewDefaultJournal returns journal istance to reads log from the system
@@ -246,7 +257,8 @@ func (j Journalctl) execJournalctlWithContext(ctx context.Context, args []string
 
 	stdout, err = cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, err
+		out, _ := io.ReadAll(stdout)
+		return nil, nil, fmt.Errorf("%s, %v", out, err)
 	}
 
 	return cmd, stdout, cmd.Start()

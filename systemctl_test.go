@@ -26,7 +26,7 @@ func TestDaemonReload(t *testing.T) {
 }
 
 func TestUnits(t *testing.T) {
-	list, err := s.Units()
+	list, err := s.Units("")
 	if err != nil {
 		t.Error(err)
 	}
@@ -42,15 +42,18 @@ func TestStartService(t *testing.T) {
 	}
 }
 
-func TestUnitsPattern(t *testing.T) {
-	list, err := s.Units("testdate*")
+func TestUnitsSearch(t *testing.T) {
+	list, err := s.Units("JUST A TEST")
 	if err != nil {
 		t.Error(err)
 	}
 
-	if len(list) == 0 {
-		t.Error("units not found")
+	for _, unit := range list {
+		if unit.Unit == serviceName+".service" {
+			return
+		}
 	}
+	t.Error("test service not found by description")
 }
 
 func TestStatusService(t *testing.T) {
