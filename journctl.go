@@ -76,7 +76,7 @@ func (opt JournalGetOpt) toArgs() (args []string) {
 
 	if opt.Lines != "" {
 		args = append(args, "-n", opt.Lines)
-	} else if opt.Head <= 0 {
+	} else if opt.Head <= 0 && opt.AfterCursor == "" {
 		args = append(args, "-n", "20")
 	}
 
@@ -97,7 +97,7 @@ func (opt JournalGetOpt) toArgs() (args []string) {
 	}
 
 	if opt.AfterCursor != "" {
-		args = append(args, opt.AfterCursor)
+		args = append(args, "--after-cursor="+opt.AfterCursor)
 	}
 
 	if opt.Follow {
